@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>persona</title>
+<style>
+  body { font: 14px/1.5 system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; }
+  dt { color: #666; }
+  dd { margin: 0; font-family: ui-monospace, monospace; }
+  pre { background: #f4f4f4; padding: .75rem; height: 16rem; overflow: auto; }
+</style>
+</head>
+<body>
+<h1>persona</h1>
+<p>
+  <select id="mode">
+    <option value="relay">relay（Go経由）</option>
+    <option value="direct">direct（ブラウザ→API）</option>
+  </select>
+  <button id="start">開始</button>
+  <button id="stop" disabled>停止して記録</button>
+  <label>VAD閾値 <input id="th" type="number" value="0.02" step="0.005" style="width:5em"></label>
+</p>
+<p>ヘッドホン推奨（スピーカーだとAIの声を割り込みとして検出します）</p>
+<dl>
+  <dt>状態</dt><dd id="status">stopped</dd>
+  <dt>経過</dt><dd id="elapsed">-</dd>
+  <dt>発話終了→初音声</dt><dd id="e2e">-</dd>
+  <dt>割り込み→停止</dt><dd id="interrupt">-</dd>
+</dl>
+<pre id="log"></pre>
+<script src="app.js"></script>
+</body>
+</html>
