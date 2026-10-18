@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 )
 
 //go:embed web
@@ -19,7 +20,13 @@ func main() {
 	model := flag.String("model", "gpt-realtime", "OpenAI realtime model")
 	out := flag.String("out", "results.jsonl", "file to append measurement results to")
 	keyFile := flag.String("keyfile", ".API_KEY_PERSONA", "file holding the OpenAI API key (overrides OPENAI_API_KEY)")
+	vadMode := flag.String("vad", "server", "turn detection in relay mode: server (API) or local (Go)")
+	vadTh := flag.Float64("vad-threshold", 0.02, "local VAD RMS threshold (0..1)")
+	vadSilence := flag.Duration("vad-silence", 500*time.Millisecond, "silence that ends a turn (both VAD modes)")
 	flag.Parse()
+	if *vadMode != "server" && *vadMode != "local" {
+		log.Fatalf("-vad must be server or local, got %q", *vadMode)
+	}
 
 	key := os.Getenv("OPENAI_API_KEY")
 	if b, err := os.ReadFile(*keyFile); err == nil {
@@ -28,7 +35,7 @@ func main() {
 	if key == "" {
 		log.Fatalf("no API key: put it in %s or set OPENAI_API_KEY", *keyFile)
 	}
-	cfg := upstreamConfig{Key: key, Model: *model}
+	cfg := upstreamConfig{Key: key, Model: *model, VAD: *vadMode, VADThreshold: *vadTh, VADSilence: *vadSilence}
 	rec := &recorder{path: *out}
 
 	web, err := fs.Sub(webFS, "web")
@@ -52,6 +59,6 @@ func main() {
 	})
 	mux.HandleFunc("POST /report", rec.handle)
 
-	log.Printf("listening on http://%s (model=%s)", *addr, *model)
+	log.Printf("listening on http://%s (model=%s, vad=%s)", *addr, *model, *vadMode)
 	log.Fatal(http.ListenAndServe(*addr, mux))
 }

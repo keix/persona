@@ -39,17 +39,21 @@ func (h *hist) summary() map[string]any {
 }
 
 type metrics struct {
-	start      time.Time
-	relay      hist // upstream message received -> written to browser
-	apiFirst   hist // speech_stopped -> first audio delta (API-side latency)
-	upDropped  atomic.Int64
-	downFull   atomic.Int64
-	staleFrame atomic.Int64
+	start       time.Time
+	vad         string
+	relay       hist // upstream message received -> written to browser
+	apiFirst    hist // turn end (speech_stopped or local commit) -> first audio delta
+	upDropped   atomic.Int64
+	downFull    atomic.Int64
+	staleFrame  atomic.Int64
+	localOnsets atomic.Int64
 }
 
 func (m *metrics) summary() map[string]any {
 	return map[string]any{
 		"mode":          "relay",
+		"vad":           m.vad,
+		"local_onsets":  m.localOnsets.Load(),
 		"duration_s":    int(time.Since(m.start).Seconds()),
 		"relay_ms":      m.relay.summary(),
 		"api_first_ms":  m.apiFirst.summary(),

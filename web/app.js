@@ -3,6 +3,7 @@ const $ = (id) => document.getElementById(id);
 
 let audio, stream, mic, player, transport;
 let stats, playing, lastVoice, bargeInAt, startedAt, disconnects;
+let vadMode = 'server'; // relay reports its mode in hello; direct always uses server VAD
 
 function log(msg) {
   const t = new Date().toLocaleTimeString();
@@ -87,7 +88,10 @@ function relayTransport() {
   ws.onmessage = (e) => {
     if (typeof e.data === 'string') {
       const m = JSON.parse(e.data);
-      if (m.t === 'clear') {
+      if (m.t === 'hello') {
+        vadMode = m.vad;
+        $('status').textContent = `running (relay, vad=${m.vad})`;
+      } else if (m.t === 'clear') {
         gen = m.gen;
         flush();
       } else if (m.t === 'item' && m.gen >= gen) {
@@ -162,6 +166,7 @@ const b64ToPCM = (s) => new Int16Array(Uint8Array.from(atob(s), (c) => c.charCod
 async function start() {
   const mode = $('mode').value;
   resetStats();
+  vadMode = 'server';
   audio = new AudioContext({ sampleRate: SR });
   await audio.audioWorklet.addModule('worklets.js');
   stream = await navigator.mediaDevices.getUserMedia({
@@ -192,6 +197,7 @@ async function stop() {
 async function report() {
   const data = {
     mode: $('mode').value,
+    vad: vadMode,
     duration_s: Math.round((performance.now() - startedAt) / 1000),
     e2e_ms: summary(stats.e2e),
     interrupt_ms: summary(stats.interrupt),

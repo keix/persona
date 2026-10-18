@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"time"
 
 	"github.com/gorilla/websocket"
 )
@@ -18,26 +19,34 @@ const (
 )
 
 type upstreamConfig struct {
-	Key   string
-	Model string
+	Key          string
+	Model        string
+	VAD          string // "server" or "local"
+	VADThreshold float64
+	VADSilence   time.Duration
 }
 
 // sessionConfig is shared by relay mode (session.update) and direct mode
 // (client_secrets) so both modes run with identical audio and VAD settings.
-func sessionConfig(model string) map[string]any {
+// With serverVAD false, turn detection is off and the relay commits turns itself.
+func sessionConfig(model string, serverVAD bool, silence time.Duration) map[string]any {
 	pcm := map[string]any{"type": "audio/pcm", "rate": sampleRate}
+	var turn any // JSON null disables turn detection
+	if serverVAD {
+		turn = map[string]any{
+			"type":                "server_vad",
+			"silence_duration_ms": silence.Milliseconds(),
+			// Interruption is decided by our side (Go or the browser), not the API.
+			"interrupt_response": false,
+		}
+	}
 	s := map[string]any{
 		"type":         "realtime",
 		"instructions": "あなたは日本語で話す音声アシスタントです。返答は短く、1〜2文で答えてください。",
 		"audio": map[string]any{
 			"input": map[string]any{
-				"format": pcm,
-				"turn_detection": map[string]any{
-					"type":                "server_vad",
-					"silence_duration_ms": 500,
-					// Interruption is decided by our side (Go or the browser), not the API.
-					"interrupt_response": false,
-				},
+				"format":         pcm,
+				"turn_detection": turn,
 			},
 			"output": map[string]any{"format": pcm, "voice": "marin"},
 		},
@@ -55,7 +64,7 @@ func dialUpstream(ctx context.Context, cfg upstreamConfig) (*websocket.Conn, err
 	if err != nil {
 		return nil, fmt.Errorf("dial upstream: %w", err)
 	}
-	if err := c.WriteJSON(map[string]any{"type": "session.update", "session": sessionConfig("")}); err != nil {
+	if err := c.WriteJSON(map[string]any{"type": "session.update", "session": sessionConfig("", cfg.VAD == "server", cfg.VADSilence)}); err != nil {
 		c.Close()
 		return nil, err
 	}
@@ -65,7 +74,7 @@ func dialUpstream(ctx context.Context, cfg upstreamConfig) (*websocket.Conn, err
 func mintClientSecret(ctx context.Context, cfg upstreamConfig) (string, error) {
 	body, _ := json.Marshal(map[string]any{
 		"expires_after": map[string]any{"anchor": "created_at", "seconds": 600},
-		"session":       sessionConfig(cfg.Model),
+		"session":       sessionConfig(cfg.Model, true, cfg.VADSilence), // direct mode is the server-VAD baseline
 	})
 	req, err := http.NewRequestWithContext(ctx, "POST", apiBase+"/realtime/client_secrets", bytes.NewReader(body))
 	if err != nil {

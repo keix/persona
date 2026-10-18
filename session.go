@@ -22,12 +22,22 @@ type frame struct {
 	recv time.Time
 }
 
+// upMsg is mic PCM to append, or an event that must stay ordered after that audio.
+type upMsg struct {
+	pcm []byte
+	ev  any
+}
+
 // session relays one browser connection to one upstream realtime session.
 // Each websocket has exactly one reader and one writer goroutine.
 type session struct {
 	client, up *websocket.Conn
+	vad        *vad          // nil: the API's server VAD drives turns
 	gen        atomic.Uint32 // bumped on every barge-in; older audio is discarded
-	upCh       chan []byte   // mic PCM -> upstream
+	turnGen    atomic.Uint32 // gen when the last user turn ended; its response is tagged with it
+	turnEnd    atomic.Int64  // unix nanos of the last turn end, for api_first
+	inflight   atomic.Bool   // a response was requested and is not done yet
+	upCh       chan upMsg    // mic PCM and turn events -> upstream
 	upCtrl     chan any      // control events -> upstream (sent before audio)
 	downCh     chan frame    // audio and item markers -> browser
 	clientCtrl chan []byte   // clear -> browser (sent before audio)
@@ -56,13 +66,17 @@ func serveSession(w http.ResponseWriter, r *http.Request, cfg upstreamConfig, re
 	s := &session{
 		client:     client,
 		up:         up,
-		upCh:       make(chan []byte, 50), // 1s of 20ms frames
+		upCh:       make(chan upMsg, 50), // 1s of 20ms frames
 		upCtrl:     make(chan any, 8),
 		downCh:     make(chan frame, 512),
 		clientCtrl: make(chan []byte, 8),
-		m:          &metrics{start: time.Now()},
+		m:          &metrics{start: time.Now(), vad: cfg.VAD},
 	}
-	log.Printf("session start %s", r.RemoteAddr)
+	if cfg.VAD == "local" {
+		s.vad = newVAD(cfg.VADThreshold, cfg.VADSilence)
+	}
+	log.Printf("session start %s (vad=%s)", r.RemoteAddr, cfg.VAD)
+	client.WriteJSON(map[string]string{"t": "hello", "vad": cfg.VAD}) // before any writer goroutine starts
 
 	var wg sync.WaitGroup
 	for name, f := range map[string]func(context.Context) error{
@@ -86,6 +100,23 @@ func serveSession(w http.ResponseWriter, r *http.Request, cfg upstreamConfig, re
 	rec.write("server", sum)
 }
 
+// interrupt is the barge-in path for both VAD modes. Bump gen first so nothing
+// old reaches the browser from here on, then flush the browser's playback
+// queue and stop generation upstream.
+func (s *session) interrupt(ctx context.Context) {
+	g := s.gen.Add(1)
+	s.sendClient(ctx, map[string]any{"t": "clear", "gen": g})
+	if s.inflight.Load() {
+		s.sendUp(ctx, map[string]string{"type": "response.cancel"})
+	}
+}
+
+func (s *session) endTurn(t time.Time) {
+	s.turnGen.Store(s.gen.Load())
+	s.turnEnd.Store(t.UnixNano())
+	s.inflight.Store(true)
+}
+
 func (s *session) clientRead(ctx context.Context) error {
 	for {
 		typ, data, err := s.client.ReadMessage()
@@ -93,13 +124,8 @@ func (s *session) clientRead(ctx context.Context) error {
 			return err
 		}
 		if typ == websocket.BinaryMessage {
-			// Don't drop mic audio lightly (ASR suffers), but never queue unboundedly either.
-			select {
-			case s.upCh <- data:
-			case <-time.After(100 * time.Millisecond):
-				s.m.upDropped.Add(1)
-			case <-ctx.Done():
-				return nil
+			if err := s.onMic(ctx, data); err != nil {
+				return err
 			}
 			continue
 		}
@@ -118,6 +144,42 @@ func (s *session) clientRead(ctx context.Context) error {
 	}
 }
 
+func (s *session) onMic(ctx context.Context, pcm []byte) error {
+	if s.vad == nil {
+		s.sendAudio(ctx, pcm)
+		return ctx.Err()
+	}
+	ev, frames := s.vad.push(pcm)
+	if ev == vadStart {
+		s.m.localOnsets.Add(1)
+		s.interrupt(ctx)
+	}
+	for _, f := range frames {
+		s.sendAudio(ctx, f)
+	}
+	if ev == vadEnd {
+		// Queued behind the audio so the commit covers everything sent so far.
+		s.endTurn(time.Now())
+		for _, t := range []string{"input_audio_buffer.commit", "response.create"} {
+			select {
+			case s.upCh <- upMsg{ev: map[string]string{"type": t}}:
+			case <-ctx.Done():
+			}
+		}
+	}
+	return ctx.Err()
+}
+
+// sendAudio doesn't drop mic audio lightly (ASR suffers), but never queues unboundedly either.
+func (s *session) sendAudio(ctx context.Context, pcm []byte) {
+	select {
+	case s.upCh <- upMsg{pcm: pcm}:
+	case <-time.After(100 * time.Millisecond):
+		s.m.upDropped.Add(1)
+	case <-ctx.Done():
+	}
+}
+
 func (s *session) upWrite(ctx context.Context) error {
 	for {
 		var ev any
@@ -126,8 +188,11 @@ func (s *session) upWrite(ctx context.Context) error {
 		default:
 			select {
 			case ev = <-s.upCtrl:
-			case pcm := <-s.upCh:
-				ev = map[string]string{"type": "input_audio_buffer.append", "audio": base64.StdEncoding.EncodeToString(pcm)}
+			case m := <-s.upCh:
+				ev = m.ev
+				if m.pcm != nil {
+					ev = map[string]string{"type": "input_audio_buffer.append", "audio": base64.StdEncoding.EncodeToString(m.pcm)}
+				}
 			case <-ctx.Done():
 				return nil
 			}
@@ -139,10 +204,8 @@ func (s *session) upWrite(ctx context.Context) error {
 }
 
 func (s *session) upRead(ctx context.Context) error {
-	respGen := map[string]uint32{} // response id -> gen at creation
-	active := false
+	respGen := map[string]uint32{} // response id -> gen of the turn it answers
 	var item string
-	var speechStopped time.Time
 	for {
 		_, data, err := s.up.ReadMessage()
 		if err != nil {
@@ -154,31 +217,23 @@ func (s *session) upRead(ctx context.Context) error {
 			return err
 		}
 		switch ev.Type {
-		case "input_audio_buffer.speech_started":
-			// Barge-in. Bump gen first so nothing old reaches the browser from here on,
-			// then flush the browser's playback queue and stop generation upstream.
-			g := s.gen.Add(1)
-			s.sendClient(ctx, map[string]any{"t": "clear", "gen": g})
-			if active {
-				s.sendUp(ctx, map[string]string{"type": "response.cancel"})
-			}
-		case "input_audio_buffer.speech_stopped":
-			speechStopped = recv
+		case "input_audio_buffer.speech_started": // server VAD only
+			s.interrupt(ctx)
+		case "input_audio_buffer.speech_stopped": // server VAD only
+			s.endTurn(recv)
 		case "response.created":
-			respGen[ev.Response.ID] = s.gen.Load()
-			active = true
+			respGen[ev.Response.ID] = s.turnGen.Load()
 		case "response.done":
 			delete(respGen, ev.Response.ID)
-			active = false
+			s.inflight.Store(false)
 		case "response.output_audio.delta":
 			g, ok := respGen[ev.ResponseID]
 			if !ok || g != s.gen.Load() {
 				s.m.staleFrame.Add(1) // arrived after barge-in, before cancel took effect
 				continue
 			}
-			if !speechStopped.IsZero() {
-				s.m.apiFirst.add(recv.Sub(speechStopped))
-				speechStopped = time.Time{}
+			if t := s.turnEnd.Swap(0); t != 0 {
+				s.m.apiFirst.add(recv.Sub(time.Unix(0, t)))
 			}
 			if ev.ItemID != item {
 				item = ev.ItemID
