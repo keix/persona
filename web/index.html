@@ -1,35 +1,146 @@
 <!doctype html>
-<html lang="ja">
+<html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>persona</title>
 <style>
-  body { font: 14px/1.5 system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; }
-  dl { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; }
-  dt { color: #666; }
-  dd { margin: 0; font-family: ui-monospace, monospace; }
-  pre { background: #f4f4f4; padding: .75rem; height: 16rem; overflow: auto; }
+  :root {
+    --bg: #f6f7f9;
+    --panel: #ffffff;
+    --line: #e4e7ec;
+    --text: #101828;
+    --muted: #667085;
+    --accent: #4f46e5;
+    --accent-ink: #ffffff;
+    --live: #12b76a;
+    --error: #f04438;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0b0d12;
+      --panel: #12151c;
+      --line: #232834;
+      --text: #e6e8ee;
+      --muted: #8a93a6;
+      --accent: #818cf8;
+      --accent-ink: #0b0d12;
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.5 Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 880px; margin: 0 auto; padding: 48px 20px 64px; }
+
+  header { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 650; font-size: 20px; letter-spacing: -0.01em; }
+  .logo {
+    width: 28px; height: 28px; border-radius: 8px;
+    background: conic-gradient(from 200deg, var(--accent), #22d3ee, var(--accent));
+  }
+  .lede { color: var(--muted); margin: 10px 0 28px; max-width: 60ch; }
+
+  .pill {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px;
+    background: var(--panel); color: var(--muted); font: 13px var(--mono);
+  }
+  .pill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .pill[data-state="live"] { color: var(--text); }
+  .pill[data-state="live"]::before { background: var(--live); animation: pulse 1.6s infinite; }
+  .pill[data-state="error"]::before { background: var(--error); }
+  @keyframes pulse {
+    0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--live) 60%, transparent); }
+    100% { box-shadow: 0 0 0 8px transparent; }
+  }
+
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+  .controls { display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap; padding: 18px; }
+  .label { font-size: 12px; font-weight: 550; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .field { display: grid; gap: 6px; }
+  select, input {
+    font: inherit; color: var(--text); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 9px; padding: 9px 12px; min-width: 0;
+  }
+  input[type="number"] { width: 7em; font-family: var(--mono); }
+  select:focus, input:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .actions { display: flex; gap: 10px; margin-left: auto; }
+  button {
+    font: inherit; font-weight: 600; border-radius: 9px; padding: 10px 18px;
+    border: 1px solid transparent; cursor: pointer; transition: opacity .15s, transform .05s;
+  }
+  button:active:not(:disabled) { transform: translateY(1px); }
+  button:disabled { opacity: .4; cursor: default; }
+  .primary { background: var(--accent); color: var(--accent-ink); }
+  .ghost { background: transparent; color: var(--text); border-color: var(--line); }
+  .hint { color: var(--muted); font-size: 13px; margin: 12px 2px 28px; }
+
+  .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-bottom: 28px; }
+  .metric { padding: 18px 20px; }
+  .metric .label { display: block; margin-bottom: 10px; }
+  .value { font: 600 34px/1.1 var(--mono); letter-spacing: -0.02em; }
+  .sub { margin-top: 6px; color: var(--muted); font: 12px var(--mono); }
+
+  .log-head { display: flex; justify-content: space-between; padding: 12px 18px; border-bottom: 1px solid var(--line); }
+  pre { margin: 0; padding: 14px 18px; height: 15rem; overflow: auto; font: 12.5px/1.6 var(--mono); color: var(--muted); white-space: pre-wrap; }
 </style>
 </head>
 <body>
-<h1>persona</h1>
-<p>
-  <select id="mode">
-    <option value="relay">relay（Go経由）</option>
-    <option value="direct">direct（ブラウザ→API）</option>
-  </select>
-  <button id="start">開始</button>
-  <button id="stop" disabled>停止して記録</button>
-  <label>VAD閾値 <input id="th" type="number" value="0.02" step="0.005" style="width:5em"></label>
-</p>
-<p>ヘッドホン推奨（スピーカーだとAIの声を割り込みとして検出します）</p>
-<dl>
-  <dt>状態</dt><dd id="status">stopped</dd>
-  <dt>経過</dt><dd id="elapsed">-</dd>
-  <dt>発話終了→初音声</dt><dd id="e2e">-</dd>
-  <dt>割り込み→停止</dt><dd id="interrupt">-</dd>
-</dl>
-<pre id="log"></pre>
+<main class="wrap">
+  <header>
+    <div class="brand"><span class="logo" aria-hidden="true"></span>persona</div>
+    <span class="pill" id="status" data-state="idle">stopped</span>
+  </header>
+  <p class="lede">Realtime voice through a Go relay to the OpenAI Realtime API, measuring where latency comes from and how fast barge-in takes effect.</p>
+
+  <section class="panel controls">
+    <label class="field"><span class="label">Transport</span>
+      <select id="mode">
+        <option value="relay">Relay: browser → Go → API</option>
+        <option value="direct">Direct: browser → API</option>
+      </select>
+    </label>
+    <label class="field" title="Browser-side measurement only. Turn-taking follows the server's -vad setting."><span class="label">Meter threshold</span>
+      <input id="th" type="number" value="0.02" step="0.005" min="0" max="1">
+    </label>
+    <div class="actions">
+      <button id="start" class="primary">Start</button>
+      <button id="stop" class="ghost" disabled>Stop &amp; save</button>
+    </div>
+  </section>
+  <p class="hint">Use headphones. With speakers, the AI's own voice is detected as a barge-in.</p>
+
+  <section class="metrics">
+    <div class="panel metric">
+      <span class="label">Speech end → first audio</span>
+      <div class="value" id="e2e">—</div>
+      <div class="sub" id="e2e-sub">p50 · no samples yet</div>
+    </div>
+    <div class="panel metric">
+      <span class="label">Barge-in → silence</span>
+      <div class="value" id="interrupt">—</div>
+      <div class="sub" id="interrupt-sub">p50 · no samples yet</div>
+    </div>
+    <div class="panel metric">
+      <span class="label">Session</span>
+      <div class="value" id="elapsed">0:00</div>
+      <div class="sub">elapsed</div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="log-head"><span class="label">Event log</span><span class="label">newest first</span></div>
+    <pre id="log"></pre>
+  </section>
+</main>
 <script src="app.js"></script>
 </body>
 </html>

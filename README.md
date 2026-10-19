@@ -14,7 +14,7 @@ go build -o persona .
 ```
 
 Open the page in Chrome, **wear headphones** (otherwise the AI's own voice is detected
-as barge-in), pick a mode, press 開始 and just talk. 停止して記録 appends the browser's
+as barge-in), pick a transport, press **Start** and just talk. **Stop & save** appends the browser's
 measurements to `results.jsonl`; the server appends its own when the session ends.
 
 | Flag | Default | Meaning |
@@ -27,8 +27,8 @@ measurements to `results.jsonl`; the server appends its own when the session end
 | `-addr` | `127.0.0.1:8080` | Listen address |
 | `-out` | `results.jsonl` | Where measurements are appended |
 
-The VAD mode is fixed at startup; restart the server to switch. The page's VAD
-threshold input only affects browser-side measurement, not turn-taking.
+The VAD mode is fixed at startup; restart the server to switch. The page's
+**Meter threshold** only affects browser-side measurement, not turn-taking.
 
 ## Architecture
 

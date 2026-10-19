@@ -26,13 +26,20 @@ function summary(v) {
 }
 
 function render() {
-  const fmt = (v) => {
+  const show = (id, v) => {
     const s = summary(v);
-    return s.n ? `n=${s.n} p50=${s.p50}ms p95=${s.p95}ms max=${s.max}ms` : 'n=0';
+    $(id).textContent = s.n ? `${s.p50}ms` : '—';
+    $(`${id}-sub`).textContent = s.n ? `p50 · p95 ${s.p95}ms · max ${s.max}ms · n ${s.n}` : 'p50 · no samples yet';
   };
-  $('e2e').textContent = fmt(stats.e2e);
-  $('interrupt').textContent = fmt(stats.interrupt);
-  $('elapsed').textContent = `${Math.round((performance.now() - startedAt) / 1000)}s`;
+  show('e2e', stats.e2e);
+  show('interrupt', stats.interrupt);
+  const sec = Math.floor((performance.now() - startedAt) / 1000);
+  $('elapsed').textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+}
+
+function setStatus(text, state) {
+  $('status').textContent = text;
+  $('status').dataset.state = state;
 }
 
 // --- playback / interruption, shared by both transports ---
@@ -74,7 +81,7 @@ function watch(ws) {
   ws.onclose = (e) => {
     log(`closed code=${e.code} ${e.reason}`);
     disconnects++;
-    $('status').textContent = 'disconnected';
+    setStatus('disconnected', 'error');
   };
 }
 
@@ -90,7 +97,7 @@ function relayTransport() {
       const m = JSON.parse(e.data);
       if (m.t === 'hello') {
         vadMode = m.vad;
-        $('status').textContent = `running (relay, vad=${m.vad})`;
+        setStatus(`live · relay · vad=${m.vad}`, 'live');
       } else if (m.t === 'clear') {
         gen = m.gen;
         flush();
@@ -179,8 +186,8 @@ async function start() {
   transport = mode === 'relay' ? relayTransport() : await directTransport();
   mic.port.onmessage = (e) => onMic(e.data);
   audio.createMediaStreamSource(stream).connect(mic);
-  $('status').textContent = `running (${mode})`;
-  $('start').disabled = true;
+  setStatus(`live · ${mode}`, 'live');
+  $('start').disabled = $('mode').disabled = true;
   $('stop').disabled = false;
 }
 
@@ -189,8 +196,8 @@ async function stop() {
   transport?.close();
   stream?.getTracks().forEach((t) => t.stop());
   await audio?.close();
-  $('status').textContent = 'stopped';
-  $('start').disabled = false;
+  setStatus('stopped', 'idle');
+  $('start').disabled = $('mode').disabled = false;
   $('stop').disabled = true;
 }
 
